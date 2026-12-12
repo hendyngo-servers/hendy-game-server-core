@@ -1,0 +1,54 @@
+name: Source bundle validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - "source-bundles/**"
+      - ".github/workflows/validate-bundle.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check bundle exists
+        id: bundle
+        shell: bash
+        run: |
+          if [ -f "source-bundles/hendy-game-server-portal-cms.zip" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No source bundle in this commit; bootstrap only."
+          fi
+
+      - name: Set up Java 21
+        if: steps.bundle.outputs.present == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        if: steps.bundle.outputs.present == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.4"
+
+      - name: Extract source bundle
+        if: steps.bundle.outputs.present == 'true'
+        run: unzip -q source-bundles/hendy-game-server-portal-cms.zip -d "$RUNNER_TEMP/hendy-source"
+
+      - name: Run Gradle tests
+        if: steps.bundle.outputs.present == 'true'
+        working-directory: ${{ runner.temp }}/hendy-source/hendy-game-server-core
+        run: gradle clean test --no-daemon
