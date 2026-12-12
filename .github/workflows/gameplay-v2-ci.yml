@@ -1,0 +1,110 @@
+name: Gameplay v2 build, migration and recovery
+
+on:
+  push:
+    branches: ["release/**"]
+    paths:
+      - "source-bundles/**"
+      - ".github/workflows/gameplay-v2-ci.yml"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_password
+          MYSQL_DATABASE: hendy_game
+          TZ: UTC
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci_root_password --silent"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install database and archive clients
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y default-mysql-client zstd
+
+      - name: Extract source bundle
+        id: source
+        shell: bash
+        run: |
+          bundle="source-bundles/hendy-game-server-gameplay-v2.tar.zst"
+          test -s "$bundle"
+          mkdir -p "$RUNNER_TEMP/hendy-source"
+          zstd -d --stdout "$bundle" | tar -xf - -C "$RUNNER_TEMP/hendy-source"
+          project="$RUNNER_TEMP/hendy-source/hendy-game-server-core"
+          test -f "$project/settings.gradle.kts"
+          echo "project_dir=$project" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.4"
+
+      - name: Apply and validate MySQL V1-V6 migrations
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        env:
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: 3306
+          MYSQL_USER: root
+          MYSQL_PASSWORD: ci_root_password
+        run: ./scripts/validate-migrations.sh
+
+      - name: Verify Redis staging dependency
+        run: |
+          python - <<'PY'
+          import socket
+          with socket.create_connection(("127.0.0.1", 6379), timeout=5) as sock:
+              sock.sendall(b"*1\r\n$4\r\nPING\r\n")
+              response = sock.recv(64)
+              assert response.startswith(b"+PONG"), response
+              print("PASS: Redis PING")
+          PY
+
+      - name: Run JUnit suite including MySQL crash-recovery integration
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        env:
+          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/hendy_game?sslMode=DISABLED&serverTimezone=UTC
+          MYSQL_TEST_USER: root
+          MYSQL_TEST_PASSWORD: ci_root_password
+        run: gradle --no-daemon clean test
+
+      - name: Build Web API and Game Server
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        run: gradle --no-daemon :apps:web-api:bootJar :apps:game-server:installDist
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hendy-game-server-gameplay-v2-build
+          path: |
+            ${{ steps.source.outputs.project_dir }}/apps/web-api/build/libs/*.jar
+            ${{ steps.source.outputs.project_dir }}/apps/game-server/build/install/game-server/
