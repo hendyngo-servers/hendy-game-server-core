@@ -1,4 +1,4 @@
-name: Source bundle validation
+name: Source validation
 
 on:
   pull_request:
@@ -7,6 +7,10 @@ on:
     branches: [main]
     paths:
       - "source-bundles/**"
+      - "apps/**"
+      - "libs/**"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
       - ".github/workflows/validate-bundle.yml"
 
 permissions:
@@ -20,35 +24,35 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check bundle exists
-        id: bundle
+      - name: Resolve source directory
+        id: source
         shell: bash
         run: |
           if [ -f "source-bundles/hendy-game-server-portal-cms.zip" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
+            mkdir -p "$RUNNER_TEMP/hendy-source"
+            unzip -q source-bundles/hendy-game-server-portal-cms.zip -d "$RUNNER_TEMP/hendy-source"
+            echo "project_dir=$RUNNER_TEMP/hendy-source/hendy-game-server-core" >> "$GITHUB_OUTPUT"
+          elif [ -f "settings.gradle.kts" ] && [ -f "build.gradle.kts" ]; then
+            echo "project_dir=$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
           else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "No source bundle in this commit; bootstrap only."
+            echo "project_dir=" >> "$GITHUB_OUTPUT"
+            echo "No Gradle source tree found; bootstrap-only commit."
           fi
 
       - name: Set up Java 21
-        if: steps.bundle.outputs.present == 'true'
+        if: steps.source.outputs.project_dir != ''
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Gradle
-        if: steps.bundle.outputs.present == 'true'
+        if: steps.source.outputs.project_dir != ''
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.9.4"
 
-      - name: Extract source bundle
-        if: steps.bundle.outputs.present == 'true'
-        run: unzip -q source-bundles/hendy-game-server-portal-cms.zip -d "$RUNNER_TEMP/hendy-source"
-
       - name: Run Gradle tests
-        if: steps.bundle.outputs.present == 'true'
-        working-directory: ${{ runner.temp }}/hendy-source/hendy-game-server-core
+        if: steps.source.outputs.project_dir != ''
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: gradle clean test --no-daemon
