@@ -5,7 +5,6 @@ on:
     branches: ["release/**"]
     paths:
       - "source-bundles/**"
-      - ".github/workflows/gameplay-v2-ci.yml"
   pull_request:
     branches: [main]
   workflow_dispatch:
