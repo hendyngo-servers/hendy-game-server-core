@@ -45,7 +45,7 @@ jobs:
       - name: Install database and archive clients
         run: |
           sudo apt-get update
-          sudo apt-get install -y default-mysql-client zstd
+          sudo apt-get install -y default-mysql-client redis-tools zstd
 
       - name: Reassemble and extract source bundle
         id: source
@@ -81,15 +81,7 @@ jobs:
         run: ./scripts/validate-migrations.sh
 
       - name: Verify Redis staging dependency
-        run: |
-          python - <<'PY'
-          import socket
-          with socket.create_connection(("127.0.0.1", 6379), timeout=5) as sock:
-              sock.sendall(b"*1\\r\\n$4\\r\\nPING\\r\\n")
-              response = sock.recv(64)
-              assert response.startswith(b"+PONG"), response
-              print("PASS: Redis PING")
-          PY
+        run: redis-cli -h 127.0.0.1 -p 6379 ping | grep -Fx PONG
 
       - name: Run JUnit suite including MySQL crash-recovery integration
         working-directory: ${{ steps.source.outputs.project_dir }}
