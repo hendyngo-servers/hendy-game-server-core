@@ -47,14 +47,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y default-mysql-client zstd
 
-      - name: Extract source bundle
+      - name: Reassemble and extract source bundle
         id: source
         shell: bash
         run: |
-          bundle="source-bundles/hendy-game-server-gameplay-v2.tar.zst"
-          test -s "$bundle"
+          set -euo pipefail
+          test -n "$(find source-bundles/gameplay-v2-parts -maxdepth 1 -name 'part-*.b64' -print -quit)"
           mkdir -p "$RUNNER_TEMP/hendy-source"
-          zstd -d --stdout "$bundle" | tar -xf - -C "$RUNNER_TEMP/hendy-source"
+          cat source-bundles/gameplay-v2-parts/part-*.b64 \
+            | base64 --decode \
+            | zstd -d --stdout \
+            | tar -xf - -C "$RUNNER_TEMP/hendy-source"
           project="$RUNNER_TEMP/hendy-source/hendy-game-server-core"
           test -f "$project/settings.gradle.kts"
           echo "project_dir=$project" >> "$GITHUB_OUTPUT"
@@ -82,7 +85,7 @@ jobs:
           python - <<'PY'
           import socket
           with socket.create_connection(("127.0.0.1", 6379), timeout=5) as sock:
-              sock.sendall(b"*1\r\n$4\r\nPING\r\n")
+              sock.sendall(b"*1\\r\\n$4\\r\\nPING\\r\\n")
               response = sock.recv(64)
               assert response.startswith(b"+PONG"), response
               print("PASS: Redis PING")
