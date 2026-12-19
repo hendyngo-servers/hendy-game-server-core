@@ -20,6 +20,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if ! compgen -G "source-import/*.b64" >/dev/null; then
+            echo "No source archive chunks found; import already completed."
+            exit 0
+          fi
           cat source-import/*.b64 | tr -d '\n' | base64 --decode > /tmp/hendy-source.tar.zst
           echo "d681647cb916fac15cc5c021cac6cb164e5d68b5e6ac9a4453e7e00e85f1098f  /tmp/hendy-source.tar.zst" | sha256sum --check -
           zstd -d /tmp/hendy-source.tar.zst -o /tmp/hendy-source.tar
@@ -39,5 +43,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
+          if git diff --cached --quiet; then
+            echo "No source changes to commit."
+            exit 0
+          fi
           git commit -m "chore: import verified HENDY game server source tree"
           git push origin "HEAD:$GITHUB_REF_NAME"
